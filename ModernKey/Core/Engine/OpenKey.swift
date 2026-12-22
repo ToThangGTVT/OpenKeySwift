@@ -40,7 +40,11 @@ private let _unicodeCompoundApp = ["com.apple.",
                                    "com.microsoft.edgemac.Dev", "com.microsoft.edgemac.Beta",
                                    "com.microsoft.Edge.Dev", "com.microsoft.Edge"]
 
-private let _recommendWorkaroundDisabledApp: Set<String> = ["com.apple.Spotlight"]
+/// Since macOS 27 the Spotlight panel is drawn by the Siri app (com.apple.campo);
+/// the old Spotlight process no longer runs.
+private let _spotlightSiriApp = "com.apple.campo"
+
+private let _recommendWorkaroundDisabledApp: Set<String> = ["com.apple.Spotlight", _spotlightSiriApp]
 
 // Ignore code for Modifier keys and numpad
 // Reference: https://eastmanreference.com/complete-list-of-applescript-key-codes
@@ -136,7 +140,7 @@ func OpenKeyInit() {
     vFixRecommendBrowser = Int32(prefs.integer(forKey: "FixRecommendBrowser"))
     vUseMacro = Int32(prefs.integer(forKey: "UseMacro"))
     vUseMacroInEnglishMode = Int32(prefs.integer(forKey: "UseMacroInEnglishMode"))
-    vAutoCapsMacro = Int32(prefs.integer(forKey: "vAutoCapsMacro"))
+    vAutoCapsMacro = Int32(prefs.integer(forKey: "AutoCapsMacro"))
     vSendKeyStepByStep = Int32(prefs.integer(forKey: "SendKeyStepByStep"))
     vUseSmartSwitchKey = Int32(prefs.integer(forKey: "UseSmartSwitchKey"))
     vUpperCaseFirstChar = Int32(prefs.integer(forKey: "UpperCaseFirstChar"))
@@ -252,23 +256,34 @@ private func isSpotlightVisible() -> Bool {
                                                    kCGNullWindowID) as? [[String: Any]] else {
         return false
     }
+    // Match by pid: the owner name ("Siri") is a display name and may be localized.
+    let siriPids = Set(NSRunningApplication.runningApplications(withBundleIdentifier: _spotlightSiriApp)
+        .map { $0.processIdentifier })
     for window in windows {
         if let owner = window[kCGWindowOwnerName as String] as? String, owner == "Spotlight" {
+            return true
+        }
+        // Only the floating panel counts. A regular Siri window (layer 0) can stay
+        // on screen while the user types in another app.
+        if let pid = window[kCGWindowOwnerPID as String] as? pid_t, siriPids.contains(pid),
+           let layer = window[kCGWindowLayer as String] as? Int, layer > 0 {
             return true
         }
     }
     return false
 }
 
-private func shouldUseRecommendWorkaround(_ topApp: String?) -> Bool {
+// isSpotlightVisible() queries the window server, so callers check it once per key
+// and pass the result to both functions below.
+private func shouldUseRecommendWorkaround(_ topApp: String?, _ spotlightVisible: Bool) -> Bool {
     if vFixRecommendBrowser == 0 { return false }
-    if isSpotlightVisible() { return false }
+    if spotlightVisible { return false }
     guard let topApp = topApp else { return true }
     return !_recommendWorkaroundDisabledApp.contains(topApp)
 }
 
-private func shouldUseSelectionReplacement(_ topApp: String?) -> Bool {
-    if isSpotlightVisible() { return true }
+private func shouldUseSelectionReplacement(_ topApp: String?, _ spotlightVisible: Bool) -> Bool {
+    if spotlightVisible { return true }
     guard let topApp = topApp else { return false }
     return _recommendWorkaroundDisabledApp.contains(topApp)
 }
@@ -636,7 +651,7 @@ private func switchLanguage() {
 
 private func handleMacro() {
     // fix autocomplete
-    if shouldUseRecommendWorkaround(frontMostAppBundleId()) {
+    if shouldUseRecommendWorkaround(frontMostAppBundleId(), isSpotlightVisible()) {
         SendEmptyCharacter()
         OK_SetBackspaceCount(OK_BackspaceCount() &+ 1)
     }
@@ -891,9 +906,10 @@ func OpenKeyCallback(proxy: CGEventTapProxy,
         } else if code == vWillProcess || code == vRestore || code == vRestoreAndStartNewSession {
             // handle result signal
             let frontApp = frontMostAppBundleId()
+            let spotlightVisible = isSpotlightVisible()
 
             // fix autocomplete
-            if shouldUseRecommendWorkaround(frontApp) && OK_ExtCode() != 4 {
+            if shouldUseRecommendWorkaround(frontApp, spotlightVisible) && OK_ExtCode() != 4 {
                 if vFixChromiumBrowser != 0, let frontApp = frontApp, _unicodeCompoundApp.contains(frontApp) {
                     if OK_BackspaceCount() > 0 {
                         SendShiftAndLeftArrow()
@@ -907,7 +923,7 @@ func OpenKeyCallback(proxy: CGEventTapProxy,
                 }
             }
 
-            if shouldUseSelectionReplacement(frontApp) && OK_BackspaceCount() > 0 {
+            if shouldUseSelectionReplacement(frontApp, spotlightVisible) && OK_BackspaceCount() > 0 {
                 for _ in 0..<Int(OK_BackspaceCount()) {
                     SendShiftAndLeftArrow()
                 }

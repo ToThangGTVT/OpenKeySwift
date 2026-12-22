@@ -116,6 +116,9 @@ final class ControlPanelInteractor: ControlPanelInteractorInputProtocol {
     func restartEventTap() -> Bool {
         let ok = OpenKeyManager.initEventTap()
         presenter?.didUpdatePermissionStatus(isGranted: ok)
+        if !ok {
+            accessibilityService.openAccessibilityPanel()
+        }
         return ok
     }
     

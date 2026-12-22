@@ -26,7 +26,12 @@ final class AccessibilityService: AccessibilityServiceProtocol {
     
     func openAccessibilityPanel() {
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-        AXIsProcessTrustedWithOptions(options)
+        // Adds the app to the Accessibility list, but macOS does not reliably show its
+        // prompt again after the first time, so open the settings page ourselves too.
+        guard !AXIsProcessTrustedWithOptions(options) else { return }
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
+        }
     }
     
     func askPermission(completion: ((Bool) -> Void)? = nil) {
